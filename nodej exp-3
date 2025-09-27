@@ -1,0 +1,139 @@
+const express = require('express');
+const app = express();
+
+app.use(express.json());
+
+// In-memory seats data
+// For simplicity, we have 10 seats: seat IDs from 1 to 10
+const seats = {};
+const LOCK_DURATION_MS = 60 * 1000; // 1 minute lock expiration
+
+// Initialize seats as available
+for (let i = 1; i <= 10; i++) {
+  seats[i] = {
+    id: i,
+    state: 'available', // available, locked, booked
+    lockedBy: null,
+    lockTimeout: null,
+  };
+}
+
+// Utility: release seat lock
+function releaseLock(seatId) {
+  const seat = seats[seatId];
+  if (seat && seat.state === 'locked') {
+    seat.state = 'available';
+    seat.lockedBy = null;
+    clearTimeout(seat.lockTimeout);
+    seat.lockTimeout = null;
+  }
+}
+
+// GET all seats and their status
+app.get('/seats', (req, res) => {
+  const seatList = Object.values(seats).map(({ id, state, lockedBy }) => ({
+    id,
+    state,
+    lockedBy,
+  }));
+  res.json(seatList);
+});
+
+// POST lock a seat for a user
+app.post('/seats/:id/lock', (req, res) => {
+  const seatId = parseInt(req.params.id);
+  const user = req.body.user;
+
+  if (!user) {
+    return res.status(400).json({ error: 'User is required to lock a seat' });
+  }
+
+  const seat = seats[seatId];
+  if (!seat) {
+    return res.status(404).json({ error: 'Seat not found' });
+  }
+
+  if (seat.state === 'booked') {
+    return res.status(400).json({ error: 'Seat is already booked' });
+  }
+
+  if (seat.state === 'locked') {
+    if (seat.lockedBy === user) {
+      return res.status(200).json({ message: 'Seat already locked by you' });
+    } else {
+      return res.status(400).json({ error: `Seat is locked by another user (${seat.lockedBy})` });
+    }
+  }
+
+  // Lock the seat
+  seat.state = 'locked';
+  seat.lockedBy = user;
+
+  // Set timeout to release lock automatically
+  seat.lockTimeout = setTimeout(() => {
+    releaseLock(seatId);
+    console.log(`Lock expired and released for seat ${seatId}`);
+  }, LOCK_DURATION_MS);
+
+  res.json({ message: `Seat ${seatId} locked successfully by ${user}` });
+});
+
+// POST confirm a seat booking
+app.post('/seats/:id/confirm', (req, res) => {
+  const seatId = parseInt(req.params.id);
+  const user = req.body.user;
+
+  if (!user) {
+    return res.status(400).json({ error: 'User is required to confirm a seat' });
+  }
+
+  const seat = seats[seatId];
+  if (!seat) {
+    return res.status(404).json({ error: 'Seat not found' });
+  }
+
+  if (seat.state !== 'locked') {
+    return res.status(400).json({ error: 'Seat is not locked, cannot confirm booking' });
+  }
+
+  if (seat.lockedBy !== user) {
+    return res.status(403).json({ error: 'You do not hold the lock for this seat' });
+  }
+
+  // Confirm booking
+  seat.state = 'booked';
+  seat.lockedBy = null;
+
+  clearTimeout(seat.lockTimeout);
+  seat.lockTimeout = null;
+
+  res.json({ message: `Seat ${seatId} successfully booked by ${user}` });
+});
+
+// POST release a seat lock manually (optional)
+app.post('/seats/:id/release', (req, res) => {
+  const seatId = parseInt(req.params.id);
+  const user = req.body.user;
+
+  if (!user) {
+    return res.status(400).json({ error: 'User is required to release a seat' });
+  }
+
+  const seat = seats[seatId];
+  if (!seat) {
+    return res.status(404).json({ error: 'Seat not found' });
+  }
+
+  if (seat.state !== 'locked' || seat.lockedBy !== user) {
+    return res.status(400).json({ error: 'You do not hold the lock for this seat or seat is not locked' });
+  }
+
+  releaseLock(seatId);
+  res.json({ message: `Seat ${seatId} lock released by ${user}` });
+});
+
+// Start the server
+const PORT = 3000;
+app.listen(PORT, () => {
+  console.log(`Ticket Booking System running on port ${PORT}`);
+});
